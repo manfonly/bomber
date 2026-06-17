@@ -258,6 +258,65 @@ body {
     }
 }
 
+/* 手机竖屏优化 */
+@media (max-width: 768px) and (orientation: portrait) {
+    .game-container {
+        max-width: 100%;
+    }
+
+    .header {
+        padding: 4px 10px;
+    }
+
+    .header h1 {
+        font-size: 0.85em;
+    }
+
+    .score {
+        font-size: 0.7em;
+    }
+
+    .options-btn {
+        font-size: 1.1em;
+        padding: 2px 6px;
+    }
+
+    /* 隐藏说明文字，节省空间 */
+    .instructions {
+        display: none;
+    }
+
+    /* 紧凑控制区域 */
+    .controls {
+        padding: 4px 0;
+    }
+
+    .mobile-controls {
+        gap: 16px;
+        padding: 4px 12px;
+    }
+
+    /* 缩小方向键 */
+    .dpad {
+        grid-template-columns: repeat(3, 44px);
+        grid-template-rows: repeat(3, 44px);
+        gap: 3px;
+    }
+
+    .control-btn {
+        width: 44px;
+        height: 44px;
+        font-size: 1.1em;
+        border-radius: 10px;
+    }
+
+    .bomb-btn {
+        width: 56px;
+        height: 56px;
+        font-size: 1.6em;
+    }
+}
+
 /* 桌面端指令已通过HTML显示，无需额外伪元素 */
 @media (min-width: 769px) {
     .instructions p {

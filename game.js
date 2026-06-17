@@ -303,6 +303,9 @@ class BombermanGame3D {
         this.bindTouchButton('leftBtn', 'left');
         this.bindTouchButton('rightBtn', 'right');
 
+        // 画布滑动手势支持（竖屏时在3D区域上滑动也能操控方向）
+        this.setupSwipeGesture();
+
         const bombBtn = document.getElementById('bombBtn');
         bombBtn.addEventListener('touchstart', (e) => {
             e.preventDefault();
@@ -404,6 +407,59 @@ class BombermanGame3D {
         btn.addEventListener('mouseleave', () => {
             this.touchControls[direction] = false;
         });
+    }
+    
+    // 在 3D 画布区域添加滑动手势，竖屏时也可直接滑动操控方向
+    setupSwipeGesture() {
+        const canvas = this.renderer.domElement;
+        let startX = 0, startY = 0;
+        let swiping = false;
+        const SWIPE_THRESHOLD = 20; // 最小滑动像素数
+    
+        canvas.addEventListener('touchstart', (e) => {
+            if (e.touches.length !== 1) return;
+            const t = e.touches[0];
+            startX = t.clientX;
+            startY = t.clientY;
+            swiping = true;
+            // 清除所有方向，准备识别新方向
+            this.touchControls.up = this.touchControls.down =
+            this.touchControls.left = this.touchControls.right = false;
+        }, { passive: true });
+    
+        canvas.addEventListener('touchmove', (e) => {
+            if (!swiping || e.touches.length !== 1) return;
+            e.preventDefault();
+            const t = e.touches[0];
+            const dx = t.clientX - startX;
+            const dy = t.clientY - startY;
+    
+            // 清除上一次方向
+            this.touchControls.up = this.touchControls.down =
+            this.touchControls.left = this.touchControls.right = false;
+    
+            if (Math.abs(dx) < SWIPE_THRESHOLD && Math.abs(dy) < SWIPE_THRESHOLD) return;
+    
+            if (Math.abs(dx) > Math.abs(dy)) {
+                // 水平滑动
+                this.touchControls[dx > 0 ? 'right' : 'left'] = true;
+            } else {
+                // 垂直滑动
+                this.touchControls[dy > 0 ? 'down' : 'up'] = true;
+            }
+        }, { passive: false });
+    
+        canvas.addEventListener('touchend', (e) => {
+            swiping = false;
+            this.touchControls.up = this.touchControls.down =
+            this.touchControls.left = this.touchControls.right = false;
+        }, { passive: true });
+    
+        canvas.addEventListener('touchcancel', (e) => {
+            swiping = false;
+            this.touchControls.up = this.touchControls.down =
+            this.touchControls.left = this.touchControls.right = false;
+        }, { passive: true });
     }
 
     // ==================== 炸弹 ====================
@@ -943,7 +999,14 @@ class BombermanGame3D {
 
         // 动态调整 FOV：保持纵向一致，横向根据宽高比缩放
         const baseFov = GAME_CONFIG.baseFov;
-        this.camera.fov = baseFov * (BOARD_HEIGHT / BOARD_WIDTH) / Math.min(aspect, BOARD_HEIGHT / BOARD_WIDTH);
+        const boardRatio = BOARD_HEIGHT / BOARD_WIDTH;
+        if (aspect < 1) {
+            // 竖屏模式：加大 FOV 以充分利用纵向空间
+            this.camera.fov = baseFov * boardRatio / Math.min(aspect, boardRatio) * 1.2;
+        } else {
+            this.camera.fov = baseFov * boardRatio / Math.min(aspect, boardRatio);
+        }
+        this.camera.fov = Math.min(this.camera.fov, 75); // 限制最大 FOV 避免过度畸变
         this.camera.updateProjectionMatrix();
     }
 
