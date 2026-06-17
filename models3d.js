@@ -135,6 +135,26 @@ class ModelFactory {
         top.position.y = 0.74;
         mesh.add(top);
 
+        // 四面石缝线（中间一条横沟，让侧面有石块堆砌感）
+        const grooveMat = this.getMaterial('groove',
+            () => new THREE.MeshPhongMaterial({ color: 0x5d6d7e, flatShading: true }));
+        // 前后
+        const grooveFB = new THREE.BoxGeometry(0.96, 0.04, 0.04);
+        const grooveFront = new THREE.Mesh(grooveFB, grooveMat);
+        grooveFront.position.set(0, 0, 0.95 / 2 + 0.01);
+        mesh.add(grooveFront);
+        const grooveBack = new THREE.Mesh(grooveFB, grooveMat);
+        grooveBack.position.set(0, 0, -(0.95 / 2 + 0.01));
+        mesh.add(grooveBack);
+        // 左右
+        const grooveLR = new THREE.BoxGeometry(0.04, 0.04, 0.96);
+        const grooveLeft = new THREE.Mesh(grooveLR, grooveMat);
+        grooveLeft.position.set(-(0.95 / 2 + 0.01), 0, 0);
+        mesh.add(grooveLeft);
+        const grooveRight = new THREE.Mesh(grooveLR, grooveMat);
+        grooveRight.position.set(0.95 / 2 + 0.01, 0, 0);
+        mesh.add(grooveRight);
+
         return mesh;
     }
 
@@ -148,7 +168,7 @@ class ModelFactory {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
 
-        // 木条装饰（十字绑带）
+        // 木条装饰（顶面十字绑带）
         const strapMat = this.getMaterial('strap',
             () => new THREE.MeshPhongMaterial({ color: 0xe67e22, flatShading: true }));
         const strapH = new THREE.BoxGeometry(0.88, 0.06, 0.3);
@@ -165,6 +185,45 @@ class ModelFactory {
         const vRight = new THREE.Mesh(strapV, strapMat);
         vRight.position.set(0.2, 0.2, 0);
         mesh.add(vRight);
+
+        // 四个角的竖向边角条（让侧面有结构感）
+        const edgeMat = this.getMaterial('edge',
+            () => new THREE.MeshPhongMaterial({ color: 0xa04000, flatShading: true }));
+        const edgeGeo = new THREE.BoxGeometry(0.07, 0.77, 0.07);
+        const hw = 0.85 / 2 - 0.035; // 边角条偏移 = 0.39
+        const corners = [
+            [ hw, 0,  hw],
+            [-hw, 0,  hw],
+            [ hw, 0, -hw],
+            [-hw, 0, -hw],
+        ];
+        for (const [cx, cy, cz] of corners) {
+            const edge = new THREE.Mesh(edgeGeo, edgeMat);
+            edge.position.set(cx, cy, cz);
+            mesh.add(edge);
+        }
+
+        // 前后面各一条横向木板条（侧面装饰）
+        const sideStrapMat = this.getMaterial('sideStrap',
+            () => new THREE.MeshPhongMaterial({ color: 0xc0501e, flatShading: true }));
+        const sideStrapGeo = new THREE.BoxGeometry(0.87, 0.06, 0.04);
+        // 前面 (+z)
+        const frontStrap = new THREE.Mesh(sideStrapGeo, sideStrapMat);
+        frontStrap.position.set(0, 0, 0.85 / 2 + 0.02);
+        mesh.add(frontStrap);
+        // 后面 (-z)
+        const backStrap = new THREE.Mesh(sideStrapGeo, sideStrapMat);
+        backStrap.position.set(0, 0, -(0.85 / 2 + 0.02));
+        mesh.add(backStrap);
+        // 左面 (-x)
+        const sideStrapGeo2 = new THREE.BoxGeometry(0.04, 0.06, 0.87);
+        const leftStrap = new THREE.Mesh(sideStrapGeo2, sideStrapMat);
+        leftStrap.position.set(-(0.85 / 2 + 0.02), 0, 0);
+        mesh.add(leftStrap);
+        // 右面 (+x)
+        const rightStrap = new THREE.Mesh(sideStrapGeo2, sideStrapMat);
+        rightStrap.position.set(0.85 / 2 + 0.02, 0, 0);
+        mesh.add(rightStrap);
 
         return mesh;
     }

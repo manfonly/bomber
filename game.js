@@ -76,15 +76,24 @@ class BombermanGame3D {
         // 场景
         this.scene = new THREE.Scene();
         this.scene.background = new THREE.Color(0x1a1a2e);
-        this.scene.fog = new THREE.Fog(0x1a1a2e, 12, 25);
+        this.scene.fog = new THREE.Fog(0x1a1a2e, 18, 40);
 
-        // 摄像机 - 斜45度固定俯视
+        // 摄像机 - 斜45度固定俯视，以玩家为中心
         const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
-        this.camera = new THREE.PerspectiveCamera(42, aspect, 0.5, 60);
-        const cx = BOARD_WIDTH / 2;
-        const cz = BOARD_HEIGHT / 2;
-        this.camera.position.set(cx, 14, BOARD_HEIGHT + 3);
-        this.camera.lookAt(cx, 0, cz);
+        this.camera = new THREE.PerspectiveCamera(GAME_CONFIG.baseFov, aspect, 0.5, 60);
+        // 从 localStorage 加载保存的镜头设置，否则使用 config.js 中的默认值
+        const savedHeight = parseFloat(localStorage.getItem('bomberCameraHeight')) || GAME_CONFIG.cameraHeight;
+        const savedDist   = parseFloat(localStorage.getItem('bomberCameraDist'))   || GAME_CONFIG.cameraDist;
+        this.cameraHeight = savedHeight;
+        this.cameraDist   = savedDist;
+        // 摄像机相对于目标的偏移量
+        this.cameraOffset = new THREE.Vector3(0, this.cameraHeight, this.cameraDist);
+        this.cameraLookOffset = new THREE.Vector3(0, 0, 0);
+        // 初始位置（会在 syncScene 中随玩家更新）
+        const startX = (this.player ? this.player.x + 0.5 : BOARD_WIDTH / 2);
+        const startZ = (this.player ? this.player.y + 0.5 : BOARD_HEIGHT / 2);
+        this.camera.position.set(startX + this.cameraOffset.x, this.cameraOffset.y, startZ + this.cameraOffset.z);
+        this.camera.lookAt(startX, 0, startZ);
 
         // 渲染器
         this.container = document.getElementById('game3d-container');
@@ -310,6 +319,67 @@ class BombermanGame3D {
         });
         document.getElementById('overlay-btn-menu').addEventListener('click', () => {
             this.restartGame();
+        });
+
+        // ==================== 设置面板 ====================
+        const optionsPanel  = document.getElementById('optionsPanel');
+        const heightSlider  = document.getElementById('cameraHeightSlider');
+        const distSlider    = document.getElementById('cameraDistSlider');
+        const heightVal     = document.getElementById('cameraHeightValue');
+        const distVal       = document.getElementById('cameraDistValue');
+
+        // 初始化 slider 显示值
+        heightSlider.value = this.cameraHeight;
+        distSlider.value   = this.cameraDist;
+        heightVal.textContent = this.cameraHeight;
+        distVal.textContent   = this.cameraDist;
+
+        // 打开/关闭设置面板（齿轮按钮切换）
+        document.getElementById('optionsBtn').addEventListener('click', (e) => {
+            e.stopPropagation();
+            optionsPanel.classList.toggle('hidden');
+        });
+        document.getElementById('closeOptionsBtn').addEventListener('click', () => {
+            optionsPanel.classList.add('hidden');
+        });
+        // 点击面板外部区域关闭面板
+        document.addEventListener('click', (e) => {
+            if (!optionsPanel.classList.contains('hidden') &&
+                !optionsPanel.contains(e.target) &&
+                e.target.id !== 'optionsBtn') {
+                optionsPanel.classList.add('hidden');
+            }
+        });
+
+        // 镜头高度 slider
+        heightSlider.addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            this.cameraHeight = val;
+            this.cameraOffset.y = val;
+            heightVal.textContent = val;
+            localStorage.setItem('bomberCameraHeight', val);
+        });
+
+        // 镜头距离 slider
+        distSlider.addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            this.cameraDist = val;
+            this.cameraOffset.z = val;
+            distVal.textContent = val;
+            localStorage.setItem('bomberCameraDist', val);
+        });
+
+        // 恢复默认
+        document.getElementById('resetCameraBtn').addEventListener('click', () => {
+            this.cameraHeight = GAME_CONFIG.cameraHeight;
+            this.cameraDist   = GAME_CONFIG.cameraDist;
+            this.cameraOffset.set(0, GAME_CONFIG.cameraHeight, GAME_CONFIG.cameraDist);
+            heightSlider.value = GAME_CONFIG.cameraHeight;
+            distSlider.value   = GAME_CONFIG.cameraDist;
+            heightVal.textContent = GAME_CONFIG.cameraHeight;
+            distVal.textContent   = GAME_CONFIG.cameraDist;
+            localStorage.removeItem('bomberCameraHeight');
+            localStorage.removeItem('bomberCameraDist');
         });
     }
 
@@ -771,6 +841,9 @@ class BombermanGame3D {
             : 0;
         this.playerGroup.position.set(px, bounceY, pz);
 
+        // 摄像机跟随玩家（平滑插值）
+        this.updateCamera(px, pz);
+
         // 无敌闪烁
         if (this.player.invincible > 0) {
             const visible = Math.floor(Date.now() / 80) % 2 === 0;
@@ -843,6 +916,22 @@ class BombermanGame3D {
         requestAnimationFrame(() => this.gameLoop());
     }
 
+    updateCamera(px, pz) {
+        // 直接设置摄像机位置（无插值，完全消除抖动）
+        this.camera.position.set(
+            px + this.cameraOffset.x,
+            this.cameraOffset.y,
+            pz + this.cameraOffset.z
+        );
+
+        // 注视点跟随玩家
+        this.camera.lookAt(
+            px + this.cameraLookOffset.x,
+            0,
+            pz + this.cameraLookOffset.z
+        );
+    }
+
     onResize() {
         if (!this.container) return;
         const w = this.container.clientWidth || 600;
@@ -853,8 +942,7 @@ class BombermanGame3D {
         this.camera.aspect = aspect;
 
         // 动态调整 FOV：保持纵向一致，横向根据宽高比缩放
-        // 这样无论窗口多高，棋盘都不会被拉伸
-        const baseFov = 42;
+        const baseFov = GAME_CONFIG.baseFov;
         this.camera.fov = baseFov * (BOARD_HEIGHT / BOARD_WIDTH) / Math.min(aspect, BOARD_HEIGHT / BOARD_WIDTH);
         this.camera.updateProjectionMatrix();
     }

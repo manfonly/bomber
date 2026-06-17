@@ -32,6 +32,7 @@ body {
     height: 100vh;
     height: 100dvh;
     position: relative;
+    overflow: hidden;
 }
 
 .header {
@@ -262,4 +263,118 @@ body {
     .instructions p {
         font-size: 0.75em;
     }
+}
+
+/* 设置按钮 */
+.options-btn {
+    background: none;
+    border: none;
+    font-size: 1.3em;
+    cursor: pointer;
+    padding: 4px 8px;
+    border-radius: 8px;
+    transition: background 0.2s;
+    flex-shrink: 0;
+}
+
+.options-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+}
+
+/* 设置面板 */
+.options-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 280px;
+    max-width: 80%;
+    background: linear-gradient(180deg, #1a1a3e 0%, #12122a 100%);
+    border-left: 2px solid #4a4a8e;
+    z-index: 30;
+    padding: 16px;
+    overflow-y: auto;
+    box-shadow: -4px 0 20px rgba(0, 0, 0, 0.6);
+    transition: transform 0.25s ease;
+}
+
+.options-panel.hidden {
+    transform: translateX(100%);
+    pointer-events: none;
+}
+
+.options-panel-content {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.options-panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid #4a4a8e;
+    padding-bottom: 10px;
+}
+
+.options-panel-header h3 {
+    color: #f1c40f;
+    font-size: 1.1em;
+    margin: 0;
+}
+
+.close-options-btn {
+    background: none;
+    border: none;
+    color: #aaa;
+    font-size: 1.3em;
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 6px;
+}
+
+.close-options-btn:hover {
+    color: white;
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.option-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.option-row label {
+    color: #ccc;
+    font-size: 0.9em;
+}
+
+.option-row input[type="range"] {
+    width: 100%;
+    accent-color: #4CAF50;
+    cursor: pointer;
+}
+
+.option-row span {
+    color: #4CAF50;
+    font-size: 0.85em;
+    text-align: right;
+}
+
+.reset-btn {
+    padding: 8px 16px;
+    font-size: 0.9em;
+    border: 1px solid #4a4a8e;
+    border-radius: 20px;
+    background: transparent;
+    color: #aaa;
+    cursor: pointer;
+    transition: all 0.2s;
+    align-self: flex-start;
+}
+
+.reset-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: white;
+    border-color: #7a7aae;
 }
