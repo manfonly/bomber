@@ -1,9 +1,12 @@
-// 游戏常量
-const TILE_SIZE = 40;
+// 炸弹人3D - 游戏核心逻辑
+// 使用Three.js进行3D渲染，保持原有游戏逻辑
+
 const BOARD_WIDTH = 15;
 const BOARD_HEIGHT = 13;
+const BOMB_TIMER = 120;      // 炸弹爆炸倒计时(帧)
+const EXPLOSION_DURATION = 30; // 爆炸持续时间(帧)
+const BOMB_RANGE = 2;         // 爆炸范围(格)
 
-// 游戏元素类型
 const ELEMENTS = {
     EMPTY: 0,
     WALL: 1,
@@ -14,53 +17,114 @@ const ELEMENTS = {
     EXPLOSION: 6
 };
 
-// 游戏状态
 const GAME_STATE = {
     MENU: 0,
     PLAYING: 1,
     PAUSED: 2,
-    GAME_OVER: 3
+    GAME_OVER: 3,
+    LEVEL_COMPLETE: 4
 };
 
-// 游戏类
-class BombermanGame {
+class BombermanGame3D {
     constructor() {
-        this.canvas = document.getElementById('gameCanvas');
-        this.ctx = this.canvas.getContext('2d');
-        this.canvas.width = TILE_SIZE * BOARD_WIDTH;
-        this.canvas.height = TILE_SIZE * BOARD_HEIGHT;
-        
+        // ---- 3D渲染相关 ----
+        this.scene = null;
+        this.camera = null;
+        this.renderer = null;
+        this.models = new ModelFactory();
+
+        // 3D对象追踪
+        this.playerGroup = null;
+        this.groundTiles = [];
+        this.wallMeshes = new Map();          // "x,y" -> mesh
+        this.enemyGroups = new Map();         // enemy对象 -> Group
+        this.bombGroups = new Map();          // bomb对象 -> Group
+        this.explosionGroups = [];            // { group, timer, x, y }
+
+        // ---- 游戏状态 ----
         this.board = [];
-        this.player = { x: 1, y: 1, lives: 3 };
+        this.player = { x: 1, y: 1, lives: 3, invincible: 0 };
         this.bombs = [];
         this.explosions = [];
         this.enemies = [];
         this.score = 0;
         this.level = 1;
+        this.maxBombs = 1;         // 同时可放炸弹数
         this.gameState = GAME_STATE.PLAYING;
-        
+
+        // 输入状态
         this.keys = {};
-        this.touchControls = {
-            up: false,
-            down: false,
-            left: false,
-            right: false,
-            bomb: false
-        };
+        this.touchControls = { up: false, down: false, left: false, right: false };
         this.bombCooldown = 0;
         this.moveCooldown = 0;
         this.moveHeld = false;
-        
+
+        // 启动
+        this.init3D();
         this.initBoard();
+        this.createAllBoardMeshes();
+        this.createPlayerMesh();
+        this.createEnemyMeshes();
         this.setupEventListeners();
+        // 确保首帧布局完成后再调整摄像机
+        this.onResize();
         this.gameLoop();
     }
-    
+
+    // ==================== 3D场景初始化 ====================
+    init3D() {
+        // 场景
+        this.scene = new THREE.Scene();
+        this.scene.background = new THREE.Color(0x1a1a2e);
+        this.scene.fog = new THREE.Fog(0x1a1a2e, 12, 25);
+
+        // 摄像机 - 斜45度固定俯视
+        const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
+        this.camera = new THREE.PerspectiveCamera(42, aspect, 0.5, 60);
+        const cx = BOARD_WIDTH / 2;
+        const cz = BOARD_HEIGHT / 2;
+        this.camera.position.set(cx, 14, BOARD_HEIGHT + 3);
+        this.camera.lookAt(cx, 0, cz);
+
+        // 渲染器
+        this.container = document.getElementById('game3d-container');
+        this.renderer = new THREE.WebGLRenderer({ antialias: true });
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        this.renderer.setSize(this.container.clientWidth || 600, this.container.clientHeight || 500);
+        this.container.appendChild(this.renderer.domElement);
+
+        // 光照
+        const ambient = new THREE.AmbientLight(0x8899aa, 0.7);
+        this.scene.add(ambient);
+
+        const sun = new THREE.DirectionalLight(0xffffff, 0.9);
+        sun.position.set(8, 18, 4);
+        sun.castShadow = true;
+        sun.shadow.mapSize.width = 1024;
+        sun.shadow.mapSize.height = 1024;
+        sun.shadow.camera.near = 0.5;
+        sun.shadow.camera.far = 50;
+        sun.shadow.camera.left = -15;
+        sun.shadow.camera.right = 15;
+        sun.shadow.camera.top = 15;
+        sun.shadow.camera.bottom = -15;
+        this.scene.add(sun);
+
+        // 补光（从前方打来减少暗面）
+        const fill = new THREE.DirectionalLight(0x8899cc, 0.3);
+        fill.position.set(0, 5, BOARD_HEIGHT + 10);
+        this.scene.add(fill);
+
+        // 响应窗口大小变化
+        window.addEventListener('resize', () => this.onResize());
+    }
+
+    // ==================== 棋盘/地图 ====================
     initBoard() {
-        // 初始化为空地图
         this.board = Array(BOARD_HEIGHT).fill().map(() => Array(BOARD_WIDTH).fill(ELEMENTS.EMPTY));
-        
-        // 创建边界墙
+
         for (let y = 0; y < BOARD_HEIGHT; y++) {
             for (let x = 0; x < BOARD_WIDTH; x++) {
                 if (y === 0 || y === BOARD_HEIGHT - 1 || x === 0 || x === BOARD_WIDTH - 1) {
@@ -72,21 +136,112 @@ class BombermanGame {
                 }
             }
         }
-        
-        // 确保玩家起始位置是空的
+
+        // 确保玩家起始区域为空
         this.board[1][1] = ELEMENTS.EMPTY;
         this.board[1][2] = ELEMENTS.EMPTY;
         this.board[2][1] = ELEMENTS.EMPTY;
-        
-        // 添加敌人
+
         this.addEnemies();
     }
-    
+
+    createAllBoardMeshes() {
+        this.clearBoardMeshes();
+
+        // 创建地面
+        for (let y = 0; y < BOARD_HEIGHT; y++) {
+            for (let x = 0; x < BOARD_WIDTH; x++) {
+                const dark = (x + y) % 2 === 0;
+                const tile = this.models.createGroundTile(dark);
+                tile.position.set(x + 0.5, 0, y + 0.5);
+                this.scene.add(tile);
+                this.groundTiles.push(tile);
+            }
+        }
+
+        // 创建墙壁 - 遍历棋盘
+        for (let y = 0; y < BOARD_HEIGHT; y++) {
+            for (let x = 0; x < BOARD_WIDTH; x++) {
+                this.createBoardMeshAt(x, y);
+            }
+        }
+    }
+
+    createBoardMeshAt(x, y) {
+        const key = `${x},${y}`;
+        const elem = this.board[y][x];
+
+        if (elem === ELEMENTS.WALL) {
+            const mesh = this.models.createWallModel();
+            mesh.position.set(x + 0.5, 0, y + 0.5);
+            this.scene.add(mesh);
+            this.wallMeshes.set(key, mesh);
+        } else if (elem === ELEMENTS.DESTRUCTIBLE_WALL) {
+            const mesh = this.models.createDestructibleWallModel();
+            mesh.position.set(x + 0.5, 0, y + 0.5);
+            this.scene.add(mesh);
+            this.wallMeshes.set(key, mesh);
+        }
+    }
+
+    clearBoardMeshes() {
+        // 清除地面
+        for (const tile of this.groundTiles) {
+            this.scene.remove(tile);
+            if (tile.geometry) tile.geometry.dispose();
+            if (tile.material) tile.material.dispose();
+        }
+        this.groundTiles = [];
+
+        // 清除墙壁
+        for (const [key, mesh] of this.wallMeshes) {
+            this.scene.remove(mesh);
+            this.disposeMeshRecursive(mesh);
+        }
+        this.wallMeshes.clear();
+
+        // 清除敌人
+        for (const [enemy, group] of this.enemyGroups) {
+            this.scene.remove(group);
+            this.disposeMeshRecursive(group);
+        }
+        this.enemyGroups.clear();
+
+        // 清除炸弹
+        for (const [bomb, group] of this.bombGroups) {
+            this.scene.remove(group);
+            this.disposeMeshRecursive(group);
+        }
+        this.bombGroups.clear();
+
+        // 清除爆炸
+        for (const exp of this.explosionGroups) {
+            this.scene.remove(exp.group);
+            this.disposeMeshRecursive(exp.group);
+        }
+        this.explosionGroups = [];
+
+        // 清除玩家(会重建)
+        if (this.playerGroup) {
+            this.scene.remove(this.playerGroup);
+            this.disposeMeshRecursive(this.playerGroup);
+            this.playerGroup = null;
+        }
+    }
+
+    disposeMeshRecursive(obj) {
+        obj.traverse(child => {
+            if (child.geometry) child.geometry.dispose();
+            // 不释放材质 - 它们可能来自ModelFactory缓存，被多处共享
+        });
+    }
+
+    // ==================== 敌人 ====================
     addEnemies() {
         this.enemies = [];
-        const enemyCount = 3 + this.level;
-        
-        for (let i = 0; i < enemyCount; i++) {
+        const count = 3 + this.level;
+
+        for (let i = 0; i < count; i++) {
             let x, y;
             do {
                 x = Math.floor(Math.random() * (BOARD_WIDTH - 2)) + 1;
@@ -95,15 +250,31 @@ class BombermanGame {
                 this.board[y][x] !== ELEMENTS.EMPTY ||
                 (Math.abs(x - this.player.x) < 3 && Math.abs(y - this.player.y) < 3)
             );
-            
-            this.enemies.push({ x, y, direction: Math.floor(Math.random() * 4) });
+            this.enemies.push({ x, y, direction: Math.floor(Math.random() * 4), moveTimer: 0 });
         }
     }
-    
+
+    createEnemyMeshes() {
+        for (const enemy of this.enemies) {
+            const group = this.models.createEnemyModel();
+            group.position.set(enemy.x + 0.5, 0, enemy.y + 0.5);
+            this.scene.add(group);
+            this.enemyGroups.set(enemy, group);
+        }
+    }
+
+    // ==================== 事件监听 ====================
     setupEventListeners() {
-        // 键盘事件
+        // 键盘
         document.addEventListener('keydown', (e) => {
-            // 防止按键重复触发导致炸弹连发
+            if (this.gameState === GAME_STATE.GAME_OVER) {
+                if (e.key === 'r' || e.key === 'R') {
+                    this.restartGame();
+                }
+                return;
+            }
+            if (this.gameState === GAME_STATE.LEVEL_COMPLETE) return;
+
             if (!this.keys[e.key]) {
                 if (e.key === ' ') {
                     e.preventDefault();
@@ -112,161 +283,207 @@ class BombermanGame {
             }
             this.keys[e.key] = true;
         });
-        
+
         document.addEventListener('keyup', (e) => {
             this.keys[e.key] = false;
         });
-        
-        // 触摸控制事件
-        document.getElementById('upBtn').addEventListener('touchstart', (e) => {
-            e.preventDefault();
-            this.touchControls.up = true;
-        });
-        
-        document.getElementById('upBtn').addEventListener('touchend', (e) => {
-            e.preventDefault();
-            this.touchControls.up = false;
-        });
-        
-        document.getElementById('downBtn').addEventListener('touchstart', (e) => {
-            e.preventDefault();
-            this.touchControls.down = true;
-        });
-        
-        document.getElementById('downBtn').addEventListener('touchend', (e) => {
-            e.preventDefault();
-            this.touchControls.down = false;
-        });
-        
-        document.getElementById('leftBtn').addEventListener('touchstart', (e) => {
-            e.preventDefault();
-            this.touchControls.left = true;
-        });
-        
-        document.getElementById('leftBtn').addEventListener('touchend', (e) => {
-            e.preventDefault();
-            this.touchControls.left = false;
-        });
-        
-        document.getElementById('rightBtn').addEventListener('touchstart', (e) => {
-            e.preventDefault();
-            this.touchControls.right = true;
-        });
-        
-        document.getElementById('rightBtn').addEventListener('touchend', (e) => {
-            e.preventDefault();
-            this.touchControls.right = false;
-        });
-        
-        document.getElementById('bombBtn').addEventListener('touchstart', (e) => {
+
+        // 触摸控制
+        this.bindTouchButton('upBtn', 'up');
+        this.bindTouchButton('downBtn', 'down');
+        this.bindTouchButton('leftBtn', 'left');
+        this.bindTouchButton('rightBtn', 'right');
+
+        const bombBtn = document.getElementById('bombBtn');
+        bombBtn.addEventListener('touchstart', (e) => {
             e.preventDefault();
             this.placeBomb();
         });
-        
-        // 鼠标事件（用于桌面测试）
-        document.getElementById('upBtn').addEventListener('mousedown', () => {
-            this.touchControls.up = true;
-        });
-        
-        document.getElementById('upBtn').addEventListener('mouseup', () => {
-            this.touchControls.up = false;
-        });
-        
-        document.getElementById('downBtn').addEventListener('mousedown', () => {
-            this.touchControls.down = true;
-        });
-        
-        document.getElementById('downBtn').addEventListener('mouseup', () => {
-            this.touchControls.down = false;
-        });
-        
-        document.getElementById('leftBtn').addEventListener('mousedown', () => {
-            this.touchControls.left = true;
-        });
-        
-        document.getElementById('leftBtn').addEventListener('mouseup', () => {
-            this.touchControls.left = false;
-        });
-        
-        document.getElementById('rightBtn').addEventListener('mousedown', () => {
-            this.touchControls.right = true;
-        });
-        
-        document.getElementById('rightBtn').addEventListener('mouseup', () => {
-            this.touchControls.right = false;
-        });
-        
-        document.getElementById('bombBtn').addEventListener('mousedown', () => {
+        bombBtn.addEventListener('mousedown', (e) => {
+            e.preventDefault();
             this.placeBomb();
+        });
+
+        // 叠加层按钮
+        document.getElementById('overlay-btn').addEventListener('click', () => {
+            this.restartGame();
+        });
+        document.getElementById('overlay-btn-menu').addEventListener('click', () => {
+            this.restartGame();
         });
     }
-    
+
+    bindTouchButton(id, direction) {
+        const btn = document.getElementById(id);
+        btn.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            this.touchControls[direction] = true;
+        });
+        btn.addEventListener('touchend', (e) => {
+            e.preventDefault();
+            this.touchControls[direction] = false;
+        });
+        btn.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            this.touchControls[direction] = true;
+        });
+        btn.addEventListener('mouseup', (e) => {
+            e.preventDefault();
+            this.touchControls[direction] = false;
+        });
+        btn.addEventListener('mouseleave', () => {
+            this.touchControls[direction] = false;
+        });
+    }
+
+    // ==================== 炸弹 ====================
     placeBomb() {
-        // 炸弹冷却，防止各种输入方式造成的连发
-        if (this.bombCooldown > 0) return;
-        
-        // 检查玩家位置是否已经有炸弹
-        const hasBomb = this.bombs.some(bomb => bomb.x === this.player.x && bomb.y === this.player.y);
-        
-        if (!hasBomb) {
-            this.bombs.push({
-                x: this.player.x,
-                y: this.player.y,
-                timer: 120 // 约2秒后爆炸
-            });
-            this.bombCooldown = 10; // 约166ms冷却
-        }
-    }
-    
-    update() {
         if (this.gameState !== GAME_STATE.PLAYING) return;
-        
-        // 更新炸弹冷却
-        if (this.bombCooldown > 0) this.bombCooldown--;
-        
-        // 处理玩家移动
-        this.handlePlayerMovement();
-        
-        // 更新炸弹计时器
-        for (let i = this.bombs.length - 1; i >= 0; i--) {
-            this.bombs[i].timer--;
-            
-            if (this.bombs[i].timer <= 0) {
-                this.explodeBomb(this.bombs[i]);
-                this.bombs.splice(i, 1);
-            }
-        }
-        
-        // 更新爆炸效果
-        for (let i = this.explosions.length - 1; i >= 0; i--) {
-            this.explosions[i].timer--;
-            
-            if (this.explosions[i].timer <= 0) {
-                // 清除地图上的爆炸标记
-                const exp = this.explosions[i];
-                if (this.board[exp.y] && this.board[exp.y][exp.x] === ELEMENTS.EXPLOSION) {
-                    this.board[exp.y][exp.x] = ELEMENTS.EMPTY;
+        if (this.bombCooldown > 0) return;
+
+        // 限制同时放置炸弹数
+        if (this.bombs.length >= this.maxBombs) return;
+
+        const hasBomb = this.bombs.some(b => b.x === this.player.x && b.y === this.player.y);
+        if (hasBomb) return;
+
+        const bomb = { x: this.player.x, y: this.player.y, timer: BOMB_TIMER };
+        this.bombs.push(bomb);
+        this.bombCooldown = 10;
+
+        // 创建3D模型
+        const group = this.models.createBombModel();
+        group.position.set(bomb.x + 0.5, 0, bomb.y + 0.5);
+        this.scene.add(group);
+        this.bombGroups.set(bomb, group);
+
+        // 振动反馈
+        if (navigator.vibrate) navigator.vibrate(10);
+    }
+
+    // ==================== 爆炸 ====================
+    explodeBomb(bomb) {
+        this.addExplosionAt(bomb.x, bomb.y, true);
+
+        const directions = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+
+        for (const [dx, dy] of directions) {
+            for (let i = 1; i <= BOMB_RANGE; i++) {
+                const x = bomb.x + dx * i;
+                const y = bomb.y + dy * i;
+
+                if (x < 0 || x >= BOARD_WIDTH || y < 0 || y >= BOARD_HEIGHT) break;
+                if (this.board[y][x] === ELEMENTS.WALL) break;
+
+                const isLast = (i === BOMB_RANGE);
+
+                // 先检测可摧毁墙壁（必须在addExplosionAt之前，否则board已被覆盖为EXPLOSION）
+                if (this.board[y][x] === ELEMENTS.DESTRUCTIBLE_WALL) {
+                    this.removeWallMesh(x, y);
+                    this.score += 10;
+
+                    // 标记爆炸效果
+                    this.addExplosionAt(x, y, true);
+
+                    // 链条反应：引爆该位置的炸弹
+                    this.triggerChainBomb(x, y);
+                    break;
                 }
-                this.explosions.splice(i, 1);
+
+                // 普通格子：标记爆炸
+                this.addExplosionAt(x, y, true);
+
+                // 消灭敌人
+                this.killEnemyAt(x, y);
+
+                // 链条反应：检查路径上的炸弹
+                this.triggerChainBomb(x, y);
             }
         }
-        
-        // 更新敌人
-        this.updateEnemies();
-        
-        // 检查游戏结束条件
-        if (this.checkGameOver()) {
-            this.gameState = GAME_STATE.GAME_OVER;
+
+        // 清除炸弹3D模型
+        const bombGroup = this.bombGroups.get(bomb);
+        if (bombGroup) {
+            this.scene.remove(bombGroup);
+            this.disposeMeshRecursive(bombGroup);
+            this.bombGroups.delete(bomb);
         }
-        
-        // 检查胜利条件
-        if (this.enemies.length === 0) {
-            this.nextLevel();
+
+        // 振动反馈
+        if (navigator.vibrate) navigator.vibrate(20);
+
+        this.updateUI();
+    }
+
+    addExplosionAt(x, y, addToBoard) {
+        if (addToBoard && this.board[y] !== undefined) {
+            this.board[y][x] = ELEMENTS.EXPLOSION;
+        }
+
+        const explosion = { x, y, timer: EXPLOSION_DURATION };
+        this.explosions.push(explosion);
+
+        // 创建3D爆炸效果
+        const group = this.models.createExplosionEffect();
+        group.position.set(x + 0.5, 0, y + 0.5);
+        this.scene.add(group);
+        this.explosionGroups.push({ group, timer: EXPLOSION_DURATION, x, y });
+    }
+
+    triggerChainBomb(x, y) {
+        for (let i = this.bombs.length - 1; i >= 0; i--) {
+            if (this.bombs[i].x === x && this.bombs[i].y === y) {
+                const chainBomb = this.bombs[i];
+                this.bombs.splice(i, 1);
+                this.explodeBomb(chainBomb);
+            }
         }
     }
-    
+
+    killEnemyAt(x, y) {
+        for (let i = this.enemies.length - 1; i >= 0; i--) {
+            if (this.enemies[i].x === x && this.enemies[i].y === y) {
+                const enemy = this.enemies[i];
+                this.enemies.splice(i, 1);
+                this.score += 100;
+
+                // 移除3D模型
+                const group = this.enemyGroups.get(enemy);
+                if (group) {
+                    this.scene.remove(group);
+                    this.disposeMeshRecursive(group);
+                    this.enemyGroups.delete(enemy);
+                }
+            }
+        }
+    }
+
+    removeWallMesh(x, y) {
+        const key = `${x},${y}`;
+        const mesh = this.wallMeshes.get(key);
+        if (mesh) {
+            this.scene.remove(mesh);
+            this.disposeMeshRecursive(mesh);
+            this.wallMeshes.delete(key);
+        }
+    }
+
+    // ==================== 格子上是否有障碍物(墙/炸弹) ====================
+    isBlocked(x, y, ignoreBomb) {
+        if (x < 0 || x >= BOARD_WIDTH || y < 0 || y >= BOARD_HEIGHT) return true;
+        const cell = this.board[y][x];
+        if (cell !== ELEMENTS.EMPTY && cell !== ELEMENTS.EXPLOSION) return true;
+        // 炸弹也会阻挡移动（玩家自己刚放的炸弹除外：允许走出自己脚下的炸弹）
+        if (!ignoreBomb) {
+            for (const bomb of this.bombs) {
+                if (bomb.x === x && bomb.y === y) return true;
+            }
+        }
+        return false;
+    }
+
+    // ==================== 玩家移动 ====================
     handlePlayerMovement() {
-        // 检测是否有任何移动输入
         const hasInput =
             this.keys['ArrowUp'] || this.keys['ArrowDown'] ||
             this.keys['ArrowLeft'] || this.keys['ArrowRight'] ||
@@ -276,266 +493,385 @@ class BombermanGame {
             this.keys['d'] || this.keys['D'] ||
             this.touchControls.up || this.touchControls.down ||
             this.touchControls.left || this.touchControls.right;
-        
+
         if (!hasInput) {
-            // 松开所有按键时重置长按状态
             this.moveHeld = false;
             this.moveCooldown = 0;
             return;
         }
-        
-        // 冷却中，等待下一帧
+
         if (this.moveCooldown > 0) {
             this.moveCooldown--;
             return;
         }
-        
+
         let newX = this.player.x;
         let newY = this.player.y;
-        
-        // 检查按键或触摸输入
-        if (this.keys['ArrowUp'] || this.keys['w'] || this.keys['W'] || this.touchControls.up) {
-            newY--;
-        }
-        if (this.keys['ArrowDown'] || this.keys['s'] || this.keys['S'] || this.touchControls.down) {
-            newY++;
-        }
-        if (this.keys['ArrowLeft'] || this.keys['a'] || this.keys['A'] || this.touchControls.left) {
-            newX--;
-        }
-        if (this.keys['ArrowRight'] || this.keys['d'] || this.keys['D'] || this.touchControls.right) {
-            newX++;
-        }
-        
+
+        if (this.keys['ArrowUp'] || this.keys['w'] || this.keys['W'] || this.touchControls.up) newY--;
+        if (this.keys['ArrowDown'] || this.keys['s'] || this.keys['S'] || this.touchControls.down) newY++;
+        if (this.keys['ArrowLeft'] || this.keys['a'] || this.keys['A'] || this.touchControls.left) newX--;
+        if (this.keys['ArrowRight'] || this.keys['d'] || this.keys['D'] || this.touchControls.right) newX++;
+
         // 防止对角线穿过墙角
         let canMove = true;
         if (newX !== this.player.x && newY !== this.player.y) {
-            const xBlocked = newX < 0 || newX >= BOARD_WIDTH ||
-                this.board[this.player.y][newX] !== ELEMENTS.EMPTY;
-            const yBlocked = newY < 0 || newY >= BOARD_HEIGHT ||
-                this.board[newY][this.player.x] !== ELEMENTS.EMPTY;
-            if (xBlocked || yBlocked) {
+            if (this.isBlocked(newX, this.player.y, false) ||
+                this.isBlocked(this.player.x, newY, false)) {
                 canMove = false;
             }
         }
-        
-        // 检查边界和碰撞
-        if (canMove && newX >= 0 && newX < BOARD_WIDTH && newY >= 0 && newY < BOARD_HEIGHT) {
-            if (this.board[newY][newX] === ELEMENTS.EMPTY) {
+
+        if (canMove) {
+            // 玩家可以走出自己脚下的炸弹，但不能再走进另一个炸弹
+            const onOwnBomb = this.bombs.some(b => b.x === this.player.x && b.y === this.player.y);
+            if (!this.isBlocked(newX, newY, onOwnBomb)) {
                 this.player.x = newX;
                 this.player.y = newY;
             }
         }
-        
-        // 移动冷却：首次按下 200ms 延迟，长按后每 50ms 移动一次
+
         this.moveCooldown = this.moveHeld ? 3 : 12;
         this.moveHeld = true;
     }
-    
-    explodeBomb(bomb) {
-        // 添加中心爆炸
-        this.explosions.push({ x: bomb.x, y: bomb.y, timer: 30 });
-        this.board[bomb.y][bomb.x] = ELEMENTS.EXPLOSION;
-        
-        // 四个方向的爆炸
-        const directions = [[0, -1], [0, 1], [-1, 0], [1, 0]]; // 上下左右
-        
-        for (const [dx, dy] of directions) {
-            for (let i = 1; i <= 2; i++) { // 爆炸范围为2格
-                const x = bomb.x + dx * i;
-                const y = bomb.y + dy * i;
-                
-                // 检查边界
-                if (x < 0 || x >= BOARD_WIDTH || y < 0 || y >= BOARD_HEIGHT) break;
-                
-                // 检查是否遇到不可破坏的墙
-                if (this.board[y][x] === ELEMENTS.WALL) break;
-                
-                // 添加爆炸效果
-                this.explosions.push({ x, y, timer: 30 });
-                
-                // 破坏可摧毁的墙
-                if (this.board[y][x] === ELEMENTS.DESTRUCTIBLE_WALL) {
-                    this.board[y][x] = ELEMENTS.EXPLOSION;
-                    this.score += 10;
-                    document.getElementById('score').textContent = this.score;
-                    break;
-                }
-                
-                // 检查是否有敌人
-                for (let j = this.enemies.length - 1; j >= 0; j--) {
-                    if (this.enemies[j].x === x && this.enemies[j].y === y) {
-                        this.enemies.splice(j, 1);
-                        this.score += 100;
-                        document.getElementById('score').textContent = this.score;
-                    }
-                }
-                
-                // 检查是否是最后一个位置
-                if (i === 2) {
-                    this.board[y][x] = ELEMENTS.EXPLOSION;
-                }
-            }
-        }
-        
-    }
-    
+
+    // ==================== 敌人AI ====================
     updateEnemies() {
         for (const enemy of this.enemies) {
-            // 确保每个敌人都有一个移动计时器
-            if (typeof enemy.moveTimer === 'undefined') {
-                enemy.moveTimer = 0;
-            }
-            
-            // 增加计时器
+            if (typeof enemy.moveTimer === 'undefined') enemy.moveTimer = 0;
             enemy.moveTimer++;
-            
-            // 每30帧（半秒）允许移动一次
+
             if (enemy.moveTimer >= 30) {
-                // 重置计时器
                 enemy.moveTimer = 0;
-                
-                // 简单的AI：随机移动
+
                 if (Math.random() < 0.02) {
                     enemy.direction = Math.floor(Math.random() * 4);
                 }
-                
+
                 let newX = enemy.x;
                 let newY = enemy.y;
-                
+
                 switch (enemy.direction) {
-                    case 0: newY--; break; // 上
-                    case 1: newY++; break; // 下
-                    case 2: newX--; break; // 左
-                    case 3: newX++; break; // 右
+                    case 0: newY--; break;
+                    case 1: newY++; break;
+                    case 2: newX--; break;
+                    case 3: newX++; break;
                 }
-                
-                // 检查是否可以移动到新位置
-                if (newX >= 0 && newX < BOARD_WIDTH && newY >= 0 && newY < BOARD_HEIGHT) {
-                    if (this.board[newY][newX] === ELEMENTS.EMPTY) {
-                        enemy.x = newX;
-                        enemy.y = newY;
-                    } else {
-                        // 如果不能移动，改变方向
-                        enemy.direction = Math.floor(Math.random() * 4);
-                    }
+
+                if (!this.isBlocked(newX, newY, false)) {
+                    enemy.x = newX;
+                    enemy.y = newY;
                 } else {
-                    // 如果超出边界，改变方向
                     enemy.direction = Math.floor(Math.random() * 4);
                 }
             }
         }
     }
-    
+
+    // ==================== 碰撞检测 ====================
     checkGameOver() {
-        // 检查玩家是否与敌人接触
+        // 无敌状态不受伤害
+        if (this.player.invincible > 0) return false;
+
+        // 碰到敌人
         for (const enemy of this.enemies) {
             if (enemy.x === this.player.x && enemy.y === this.player.y) {
                 return true;
             }
         }
-        
-        // 检查玩家是否在爆炸范围内
+
+        // 在爆炸中
         for (const explosion of this.explosions) {
             if (explosion.x === this.player.x && explosion.y === this.player.y) {
                 return true;
             }
         }
-        
+
         return false;
     }
-    
-    nextLevel() {
-        this.level++;
-        // 重置玩家位置，防止卡在墙里
-        this.player.x = 1;
-        this.player.y = 1;
-        this.initBoard();
-        document.getElementById('score').textContent = this.score;
-    }
-    
-    render() {
-        // 清空画布
-        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-        
-        // 绘制游戏元素
-        for (let y = 0; y < BOARD_HEIGHT; y++) {
-            for (let x = 0; x < BOARD_WIDTH; x++) {
-                const pixelX = x * TILE_SIZE;
-                const pixelY = y * TILE_SIZE;
-                
-                switch (this.board[y][x]) {
-                    case ELEMENTS.WALL:
-                        this.ctx.drawImage(spriteSheet.getSprite('wall'), pixelX, pixelY);
-                        break;
-                    case ELEMENTS.DESTRUCTIBLE_WALL:
-                        this.ctx.drawImage(spriteSheet.getSprite('destructibleWall'), pixelX, pixelY);
-                        break;
-                    case ELEMENTS.EXPLOSION:
-                        this.ctx.drawImage(spriteSheet.getSprite('explosion'), pixelX, pixelY);
-                        break;
+
+    handlePlayerDeath() {
+        this.player.lives--;
+        this.updateUI();
+
+        if (this.player.lives <= 0) {
+            this.gameState = GAME_STATE.GAME_OVER;
+            this.showOverlay('游戏结束', `最终得分: ${this.score} | 到达关卡: ${this.level}`, '重新开始');
+        } else {
+            // 重生：回到起点，短暂无敌
+            this.player.x = 1;
+            this.player.y = 1;
+            this.player.invincible = 90; // 1.5秒无敌
+
+            // 清除周围炸弹避免连续死亡
+            for (let i = this.bombs.length - 1; i >= 0; i--) {
+                const b = this.bombs[i];
+                if (Math.abs(b.x - 1) <= 2 && Math.abs(b.y - 1) <= 2) {
+                    const group = this.bombGroups.get(b);
+                    if (group) {
+                        this.scene.remove(group);
+                        this.disposeMeshRecursive(group);
+                        this.bombGroups.delete(b);
+                    }
+                    this.bombs.splice(i, 1);
                 }
             }
-        }
-        
-        // 绘制炸弹
-        for (const bomb of this.bombs) {
-            this.ctx.drawImage(spriteSheet.getSprite('bomb'), 
-                bomb.x * TILE_SIZE, 
-                bomb.y * TILE_SIZE);
-        }
-        
-        // 绘制爆炸效果
-        for (const explosion of this.explosions) {
-            this.ctx.globalAlpha = explosion.timer / 30; // 根据剩余时间调整透明度
-            this.ctx.drawImage(spriteSheet.getSprite('explosion'), 
-                explosion.x * TILE_SIZE, 
-                explosion.y * TILE_SIZE);
-            this.ctx.globalAlpha = 1.0;
-        }
-        
-        // 绘制玩家
-        this.ctx.drawImage(spriteSheet.getSprite('player'), 
-            this.player.x * TILE_SIZE, 
-            this.player.y * TILE_SIZE);
-        
-        // 绘制敌人
-        for (const enemy of this.enemies) {
-            this.ctx.drawImage(spriteSheet.getSprite('enemy'), 
-                enemy.x * TILE_SIZE, 
-                enemy.y * TILE_SIZE);
-        }
-        
-        // 绘制游戏状态信息
-        if (this.gameState === GAME_STATE.GAME_OVER) {
-            this.ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-            this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-            
-            this.ctx.font = '30px Arial';
-            this.ctx.fillStyle = '#FFFFFF';
-            this.ctx.textAlign = 'center';
-            this.ctx.fillText('游戏结束!', this.canvas.width / 2, this.canvas.height / 2 - 30);
-            this.ctx.font = '20px Arial';
-            this.ctx.fillText(`最终得分: ${this.score}`, this.canvas.width / 2, this.canvas.height / 2 + 10);
-            this.ctx.fillText('按 R 重新开始', this.canvas.width / 2, this.canvas.height / 2 + 40);
+
+            if (navigator.vibrate) navigator.vibrate([50, 50, 50]);
         }
     }
-    
+
+    // ==================== 关卡管理 ====================
+    nextLevel() {
+        this.level++;
+
+        // 升级奖励：第2关最多2个炸弹，第3关起不限量
+        let upgradeMsg = '';
+        if (this.level === 2) {
+            this.maxBombs = 2;
+            upgradeMsg = '炸弹容量提升至 2！';
+        } else if (this.level >= 3) {
+            this.maxBombs = Infinity;
+            upgradeMsg = '炸弹不限量！放飞自我！';
+        }
+
+        this.player.x = 1;
+        this.player.y = 1;
+        this.bombs = [];
+        this.explosions = [];
+
+        this.clearBoardMeshes();
+        this.initBoard();
+        this.createAllBoardMeshes();
+
+        // 创建玩家模型
+        this.createPlayerMesh();
+        this.createEnemyMeshes();
+
+        this.updateUI();
+
+        // 显示过关提示
+        this.gameState = GAME_STATE.LEVEL_COMPLETE;
+        const msg = upgradeMsg
+            ? `${upgradeMsg} 准备进入第 ${this.level} 关...`
+            : `准备进入第 ${this.level} 关...`;
+        this.showOverlay(`第 ${this.level - 1} 关通过!`, msg, '继续');
+
+        // 短暂延迟后自动继续
+        setTimeout(() => {
+            if (this.gameState === GAME_STATE.LEVEL_COMPLETE) {
+                this.hideOverlay();
+                this.gameState = GAME_STATE.PLAYING;
+            }
+        }, 2000);
+    }
+
+    restartGame() {
+        // 完全清理
+        this.clearBoardMeshes();
+
+        // 重置状态
+        this.board = [];
+        this.player = { x: 1, y: 1, lives: 3, invincible: 0 };
+        this.bombs = [];
+        this.explosions = [];
+        this.enemies = [];
+        this.score = 0;
+        this.level = 1;
+        this.maxBombs = 1;
+        this.bombCooldown = 0;
+        this.moveCooldown = 0;
+        this.moveHeld = false;
+        this.keys = {};
+        this.touchControls = { up: false, down: false, left: false, right: false };
+        this.gameState = GAME_STATE.PLAYING;
+
+        this.initBoard();
+        this.createAllBoardMeshes();
+        this.createPlayerMesh();
+        this.createEnemyMeshes();
+        this.updateUI();
+        this.hideOverlay();
+    }
+
+    // ==================== UI更新 ====================
+    updateUI() {
+        document.getElementById('score').textContent = this.score;
+        document.getElementById('level').textContent = this.level;
+        document.getElementById('lives').textContent = this.player.lives;
+        document.getElementById('bombs').textContent = this.maxBombs === Infinity ? '∞' : this.maxBombs;
+    }
+
+    showOverlay(title, message, btnText) {
+        document.getElementById('overlay-title').textContent = title;
+        document.getElementById('overlay-message').textContent = message;
+        document.getElementById('overlay-btn').textContent = btnText;
+        document.getElementById('game-overlay').classList.remove('hidden');
+    }
+
+    hideOverlay() {
+        document.getElementById('game-overlay').classList.add('hidden');
+    }
+
+    // ==================== 主游戏循环 ====================
+    update() {
+        if (this.gameState !== GAME_STATE.PLAYING) return;
+
+        // 冷却更新
+        if (this.bombCooldown > 0) this.bombCooldown--;
+        if (this.player.invincible > 0) this.player.invincible--;
+
+        // 玩家移动
+        this.handlePlayerMovement();
+
+        // 炸弹计时
+        for (let i = this.bombs.length - 1; i >= 0; i--) {
+            this.bombs[i].timer--;
+            if (this.bombs[i].timer <= 0) {
+                const bomb = this.bombs[i];
+                this.bombs.splice(i, 1);
+                this.explodeBomb(bomb);
+            }
+        }
+
+        // 爆炸计时
+        for (let i = this.explosions.length - 1; i >= 0; i--) {
+            this.explosions[i].timer--;
+            if (this.explosions[i].timer <= 0) {
+                const exp = this.explosions[i];
+                if (this.board[exp.y] && this.board[exp.y][exp.x] === ELEMENTS.EXPLOSION) {
+                    this.board[exp.y][exp.x] = ELEMENTS.EMPTY;
+                }
+                this.explosions.splice(i, 1);
+            }
+        }
+
+        // 敌人移动
+        this.updateEnemies();
+
+        // 游戏结束检测
+        if (this.checkGameOver()) {
+            this.handlePlayerDeath();
+        }
+
+        // 胜利检测
+        if (this.enemies.length === 0 && this.gameState === GAME_STATE.PLAYING) {
+            this.nextLevel();
+        }
+    }
+
+    syncScene() {
+        if (!this.playerGroup) return;
+
+        // 玩家位置（带弹跳动画）
+        const px = this.player.x + 0.5;
+        const pz = this.player.y + 0.5;
+        const bounceY = this.player.invincible > 0
+            ? Math.abs(Math.sin(Date.now() * 0.01)) * 0.2
+            : 0;
+        this.playerGroup.position.set(px, bounceY, pz);
+
+        // 无敌闪烁
+        if (this.player.invincible > 0) {
+            const visible = Math.floor(Date.now() / 80) % 2 === 0;
+            this.playerGroup.visible = visible;
+        } else {
+            this.playerGroup.visible = true;
+        }
+
+        // 敌人位置
+        for (const enemy of this.enemies) {
+            const group = this.enemyGroups.get(enemy);
+            if (group) {
+                group.position.set(enemy.x + 0.5, 0, enemy.y + 0.5);
+            }
+        }
+        // 清理已死亡敌人的模型
+        for (const [enemy, group] of this.enemyGroups) {
+            if (!this.enemies.includes(enemy)) {
+                this.scene.remove(group);
+                this.disposeMeshRecursive(group);
+                this.enemyGroups.delete(enemy);
+            }
+        }
+
+        // 炸弹脉冲动画
+        for (const [bomb, group] of this.bombGroups) {
+            const scale = 1 + Math.sin(Date.now() * 0.015) * 0.1;
+            group.scale.setScalar(scale);
+            // 火花闪烁
+            const spark = group.getObjectByName('spark');
+            if (spark) {
+                spark.visible = Math.floor(Date.now() / 100) % 2 === 0;
+                spark.material.emissiveIntensity = 0.3 + Math.random() * 0.7;
+            }
+        }
+
+        // 爆炸动画
+        for (let i = this.explosionGroups.length - 1; i >= 0; i--) {
+            const exp = this.explosionGroups[i];
+            exp.timer--;
+
+            const progress = 1 - exp.timer / EXPLOSION_DURATION;
+            const scale = 0.3 + progress * 1.0;
+            exp.group.scale.setScalar(scale);
+
+            // 淡出
+            exp.group.traverse(child => {
+                if (child.material && child.material.opacity !== undefined) {
+                    child.material.opacity = Math.max(0, 1 - progress);
+                    child.material.transparent = true;
+                }
+            });
+
+            if (exp.timer <= 0) {
+                this.scene.remove(exp.group);
+                this.disposeMeshRecursive(exp.group);
+                this.explosionGroups.splice(i, 1);
+            }
+        }
+    }
+
+    render3D() {
+        this.renderer.render(this.scene, this.camera);
+    }
+
     gameLoop() {
         this.update();
-        this.render();
+        this.syncScene();
+        this.render3D();
         requestAnimationFrame(() => this.gameLoop());
+    }
+
+    onResize() {
+        if (!this.container) return;
+        const w = this.container.clientWidth || 600;
+        const h = this.container.clientHeight || 500;
+        const aspect = w / Math.max(h, 1);
+
+        this.renderer.setSize(w, h);
+        this.camera.aspect = aspect;
+
+        // 动态调整 FOV：保持纵向一致，横向根据宽高比缩放
+        // 这样无论窗口多高，棋盘都不会被拉伸
+        const baseFov = 42;
+        this.camera.fov = baseFov * (BOARD_HEIGHT / BOARD_WIDTH) / Math.min(aspect, BOARD_HEIGHT / BOARD_WIDTH);
+        this.camera.updateProjectionMatrix();
+    }
+
+    // ==================== 玩家3D模型管理 ====================
+    createPlayerMesh() {
+        if (this.playerGroup) {
+            this.scene.remove(this.playerGroup);
+            this.disposeMeshRecursive(this.playerGroup);
+        }
+        this.playerGroup = this.models.createPlayerModel();
+        this.playerGroup.position.set(this.player.x + 0.5, 0, this.player.y + 0.5);
+        this.scene.add(this.playerGroup);
     }
 }
 
-// 启动游戏
+// ==================== 启动游戏 ====================
 window.addEventListener('load', () => {
-    const game = new BombermanGame();
-    
-    // 添加重新开始功能
-    document.addEventListener('keydown', (e) => {
-        if ((e.key === 'r' || e.key === 'R') && game.gameState === GAME_STATE.GAME_OVER) {
-            window.location.reload();
-        }
-    });
+    new BombermanGame3D();
 });

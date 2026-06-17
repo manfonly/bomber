@@ -2,32 +2,52 @@
 <html lang="zh">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>炸弹人游戏</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>炸弹人 3D</title>
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
     <div class="game-container">
         <div class="header">
-            <h1>炸弹人</h1>
-            <div class="score">得分: <span id="score">0</span></div>
+            <h1>炸弹人 3D</h1>
+            <div class="score">
+                <span>得分: </span><span id="score">0</span>
+                <span class="sep">|</span>
+                <span>关卡: </span><span id="level">1</span>
+                <span class="sep">|</span>
+                <span>💣 </span><span id="bombs">1</span>
+                <span class="sep">|</span>
+                <span>❤️ </span><span id="lives">3</span>
+            </div>
         </div>
-        <canvas id="gameCanvas"></canvas>
+        <div id="game3d-container"></div>
+        <div id="game-overlay" class="overlay hidden">
+            <div class="overlay-content">
+                <h2 id="overlay-title">游戏结束</h2>
+                <p id="overlay-message"></p>
+                <button id="overlay-btn" class="overlay-btn">重新开始</button>
+                <button id="overlay-btn-menu" class="overlay-btn secondary">返回菜单</button>
+            </div>
+        </div>
         <div class="controls">
             <div class="mobile-controls" id="mobileControls">
-                <button id="upBtn" class="control-btn">↑</button>
-                <button id="leftBtn" class="control-btn">←</button>
-                <button id="downBtn" class="control-btn">↓</button>
-                <button id="rightBtn" class="control-btn">→</button>
+                <div class="dpad">
+                    <button id="upBtn" class="control-btn">▲</button>
+                    <button id="leftBtn" class="control-btn">◀</button>
+                    <button id="downBtn" class="control-btn">▼</button>
+                    <button id="rightBtn" class="control-btn">▶</button>
+                </div>
                 <button id="bombBtn" class="control-btn bomb-btn">💣</button>
             </div>
         </div>
         <div class="instructions">
-            <p>使用方向键移动，空格键放置炸弹</p>
-            <p>在移动设备上使用屏幕按钮</p>
+            <p>方向键/WASD移动 · 空格放炸弹 · 消灭所有敌人过关</p>
         </div>
     </div>
-    <script src="sprites.js"></script>
+    <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+    <script src="models3d.js"></script>
     <script src="game.js"></script>
 </body>
 </html>
