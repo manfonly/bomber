@@ -1,0 +1,17 @@
+# 编辑器
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# 系统文件
+Thumbs.db
+.DS_Store
+Desktop.ini
+
+# 日志
+*.log
+
+# 环境
+.env

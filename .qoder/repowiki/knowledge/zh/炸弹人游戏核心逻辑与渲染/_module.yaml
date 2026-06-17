@@ -1,0 +1,11 @@
+schema_version: 1
+module_path: ""
+title: 炸弹人游戏核心逻辑与渲染
+scope:
+    - game.js
+    - index.html
+    - sprites.js
+    - styles.css
+source_files: []
+depends_on: []
+related_to: []

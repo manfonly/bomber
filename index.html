@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>炸弹人游戏</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="game-container">
+        <div class="header">
+            <h1>炸弹人</h1>
+            <div class="score">得分: <span id="score">0</span></div>
+        </div>
+        <canvas id="gameCanvas"></canvas>
+        <div class="controls">
+            <div class="mobile-controls" id="mobileControls">
+                <button id="upBtn" class="control-btn">↑</button>
+                <button id="leftBtn" class="control-btn">←</button>
+                <button id="downBtn" class="control-btn">↓</button>
+                <button id="rightBtn" class="control-btn">→</button>
+                <button id="bombBtn" class="control-btn bomb-btn">💣</button>
+            </div>
+        </div>
+        <div class="instructions">
+            <p>使用方向键移动，空格键放置炸弹</p>
+            <p>在移动设备上使用屏幕按钮</p>
+        </div>
+    </div>
+    <script src="sprites.js"></script>
+    <script src="game.js"></script>
+</body>
+</html>
